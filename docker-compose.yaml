@@ -1,0 +1,103 @@
+services:
+  postgres-db:
+    image: postgres:16.14-alpine3.23
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - synthetic-monitoring-app-network
+  website-service:
+    image: website-service-image
+    build: ./website-service
+    ports:
+      - "8082:8082"
+    environment:
+      SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres-db:5432/sre_website_db"
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+    networks:
+      - synthetic-monitoring-app-network
+    depends_on:
+      - postgres-db
+  monitoring-service:
+    image: monitoring-service-image
+    build: ./monitoring-service
+    ports:
+      - "8083:8083"
+    environment:
+      SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres-db:5432/sre_monitoring_db"
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+      APP_SERVICES_WEBSITE_URL: http://website-service:8082
+      APP_SERVICES_INCIDENT_URL: http://incident-service:8084
+    networks:
+      - synthetic-monitoring-app-network
+    depends_on:
+      - postgres-db
+      - website-service
+      - incident-service
+  incident-service:
+    image: incident-service-image
+    build: ./incident-service
+    ports:
+      - "8084:8084"
+    environment:
+      SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres-db:5432/sre_incident_db"
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+      APP_SERVICES_WEBSITE_URL: http://website-service:8082
+      APP_SERVICES_NOTIFICATION_URL: http://notification-service:8085
+    networks:
+      - synthetic-monitoring-app-network
+    depends_on:
+      - postgres-db
+      - website-service
+      - notification-service
+  notification-service:
+    image: notification-service-image
+    build: ./notification-service
+    ports:
+      - "8085:8085"
+    environment:
+      SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres-db/sre_notification_db"
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+    networks:
+      - synthetic-monitoring-app-network
+    depends_on:
+      - postgres-db
+  dashboard-service:
+    image: dashboard-service-image
+    build: ./dashboard-service
+    ports:
+      - "8081:8081"
+    environment:
+      APP_SERVICES_WEBSITE_URL: http://website-service:8082
+      APP_SERVICES_MONITORING_URL: http://monitoring-service:8083
+      APP_SERVICES_INCIDENT_URL: http://incident-service:8084
+    networks:
+      - synthetic-monitoring-app-network
+    depends_on:
+      - website-service
+      - monitoring-service
+      - incident-service
+  frontend:
+    image: frontend-image
+    build:
+      context: ./frontend
+      args:
+        VITE_API_BASE_URL: http://192.168.64.2:8081
+    ports:
+      - "3000:80"
+    depends_on:
+      - dashboard-service
+networks:
+  synthetic-monitoring-app-network:
+    driver: bridge
+volumes:
+  postgres_data:
